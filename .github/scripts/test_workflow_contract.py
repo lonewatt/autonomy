@@ -104,6 +104,12 @@ class WorkflowContractTest(unittest.TestCase):
             self.assertNotIn("echo \"${FREEDRIVER_PACKAGES_TOKEN}", step)
             self.assertNotIn("set -x", step)
 
+    def test_fetch_downloads_rather_than_reusing_a_saved_copy(self) -> None:
+        for name in ("ci.yml", "release.yml"):
+            step = self.fetch_step(name)
+            drop = step.index('rm -rf "${HOME}/.m2/repository/io/freedriver"')
+            self.assertLess(drop, step.index("maven-dependency-plugin:3.8.1:get"))
+
     def test_release_fetches_the_same_freedriver_artifacts_as_ci(self) -> None:
         self.assertEqual(self.fetch_step("release.yml"), self.fetch_step("ci.yml"))
 

@@ -42,7 +42,7 @@
       </snapshots>
       <id>github</id>
       <name>GitHub Packages kazetsukaimiko/freedriver</name>
-      <url>https://maven.pkg.github.com/kazetsukaimiko/freedriver</url>
+      <url>https://maven.pkg.github.com/lonewatt/freedriver</url>
     </repository>
     <repository>
       <releases>
