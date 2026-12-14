@@ -399,7 +399,9 @@ public final class PahoMqttConnector implements MqttConnector {
 
     private void publishCurrent(MqttSettings settings, ApplianceStateSource states) throws ConnectionDropped {
         synchronized (publishLock) {
-            publishUnderLock(settings, states);
+            if (publishUnderLock(settings, states)) {
+                markScheduledDue();
+            }
             publishScheduledUnderLock(settings);
         }
     }
@@ -410,7 +412,9 @@ public final class PahoMqttConnector implements MqttConnector {
                 appliedCommandIds.addLast(commandId);
             }
             try {
-                publishUnderLock(settings, states);
+                if (publishUnderLock(settings, states)) {
+                    markScheduledDue();
+                }
                 publishScheduledUnderLock(settings);
             } catch (ConnectionDropped dropped) {
                 // The id stays queued when the send did not complete.
@@ -469,13 +473,14 @@ public final class PahoMqttConnector implements MqttConnector {
         }
     }
 
-    private void publishUnderLock(MqttSettings settings, ApplianceStateSource states) throws ConnectionDropped {
+    /** @return true when a state update was sent. That send marks the pending list due. */
+    private boolean publishUnderLock(MqttSettings settings, ApplianceStateSource states) throws ConnectionDropped {
         ApplianceStateSource.Snapshot snapshot;
         try {
             snapshot = states.read();
         } catch (Exception e) {
             noteStateSource(e);
-            return;
+            return false;
         }
         Map<String, Boolean> publishable = publishable(snapshot.states());
         if (publishable.isEmpty() && snapshot.mappedCount() > 0) {
@@ -483,13 +488,13 @@ public final class PahoMqttConnector implements MqttConnector {
                 LOG.info("appliance cache empty; skipping publish");
                 loggedEmptyCache = true;
             }
-            return;
+            return false;
         }
         loggedEmptyCache = false;
         boolean commandPending = !appliedCommandIds.isEmpty();
         boolean due = commandPending || !Instant.now().isBefore(lastPublishedAt.plus(settings.publishInterval()));
         if (publishable.equals(lastSnapshot) && !due) {
-            return;
+            return false;
         }
         String topic = ApplianceSchemas.appliancesTopic(settings.instanceId());
         String commandId = appliedCommandIds.pollFirst();
@@ -507,6 +512,7 @@ public final class PahoMqttConnector implements MqttConnector {
             lastSnapshot = publishable;
             lastPublishedAt = Instant.now();
             LOG.debug("publish topic={} appliances={} bytes={}", topic, publishable.size(), body.length);
+            return true;
         } catch (ConnectionDropped dropped) {
             if (commandId != null) {
                 appliedCommandIds.addFirst(commandId);
@@ -522,6 +528,7 @@ public final class PahoMqttConnector implements MqttConnector {
             if (connectionLoss.get() != null || client == null || !client.isConnected()) {
                 throw new ConnectionDropped(e);
             }
+            return false;
         }
     }
 
