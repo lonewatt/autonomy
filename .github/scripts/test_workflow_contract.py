@@ -89,10 +89,16 @@ class WorkflowContractTest(unittest.TestCase):
 
     def fetch_step(self, name: str) -> str:
         text = workflow(name)
-        # One secret reference, in the step that runs outside the checkout.
+        # The env binding stays in the packages fetch step. The pin checkout
+        # uses the same secret under another name and clears it first.
         self.assertEqual(text.count("FREEDRIVER_PACKAGES_TOKEN: ${{"), 1)
-        self.assertEqual(text.count("secrets.FREEDRIVER_PACKAGES_TOKEN"), 1)
+        self.assertEqual(text.count("secrets.FREEDRIVER_PACKAGES_TOKEN"), 2)
         step = text.split("- name: Fetch the freedriver release artifacts from GitHub Packages", 1)[1]
+        return step.split("\n      - name:", 1)[0]
+
+    def pin_step(self, name: str) -> str:
+        text = workflow(name)
+        step = text.split("- name: Check out freedriver-web at the pin and confirm it is on main", 1)[1]
         return step.split("\n      - name:", 1)[0]
 
     def test_packages_token_stays_in_the_fetch_step(self) -> None:
@@ -112,6 +118,24 @@ class WorkflowContractTest(unittest.TestCase):
 
     def test_release_fetches_the_same_freedriver_artifacts_as_ci(self) -> None:
         self.assertEqual(self.fetch_step("release.yml"), self.fetch_step("ci.yml"))
+
+    def test_pin_checkout_authenticates_then_clears_the_token(self) -> None:
+        for name in ("ci.yml", "release.yml"):
+            step = self.pin_step(name)
+            self.assertIn("secrets.FREEDRIVER_PACKAGES_TOKEN", step)
+            self.assertIn("https://github.com/lonewatt/freedriver-web.git", step)
+            self.assertNotIn("kazetsukaimiko/freedriver-web", step)
+            self.assertNotIn("set -x", step)
+            self.assertNotIn('echo "${PIN_CHECKOUT_TOKEN}', step)
+            self.assertNotIn("echo \"${PIN_CHECKOUT_TOKEN}", step)
+            cleared = step.index("unset PIN_CHECKOUT_TOKEN")
+            cloned = step.index("git clone --filter=blob:none --no-checkout")
+            scrubbed = step.index("unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0")
+            script = step.index("bash scripts/checkout-pinned-commit.sh --fetched")
+            self.assertLess(cleared, cloned)
+            self.assertLess(cloned, scrubbed)
+            self.assertLess(scrubbed, script)
+        self.assertEqual(self.pin_step("release.yml"), self.pin_step("ci.yml"))
 
 
 class ReleasePleaseWorkflowTest(unittest.TestCase):

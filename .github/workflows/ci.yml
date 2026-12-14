@@ -27,8 +27,31 @@ jobs:
 
       # jsonlink and serial-impl come from the published 2.0.0 packages.
       # freedriver-web.sha is still the MQTT contract commit. That jar is not published.
+      # The job token cannot see private lonewatt/freedriver-web (the clone
+      # answers "Repository not found"). FREEDRIVER_PACKAGES_TOKEN can. It is
+      # set for this clone and fetch only, then cleared before the pin script,
+      # which is a file from this branch. The clone URL stays
+      # https://github.com/lonewatt/freedriver-web.git.
       - name: Check out freedriver-web at the pin and confirm it is on main
-        run: bash scripts/checkout-pinned-commit.sh freedriver-web.sha freedriver-web https://github.com/lonewatt/freedriver-web.git main
+        env:
+          PIN_CHECKOUT_TOKEN: ${{ secrets.FREEDRIVER_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PIN_CHECKOUT_TOKEN}" ]; then
+            echo "FREEDRIVER_PACKAGES_TOKEN is not available to this run (fork pull requests get no secrets)."
+            exit 1
+          fi
+          basic="$(printf 'x-access-token:%s' "${PIN_CHECKOUT_TOKEN}" | base64 -w 0)"
+          unset PIN_CHECKOUT_TOKEN
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}"
+          unset basic
+          rm -rf freedriver-web
+          git clone --filter=blob:none --no-checkout https://github.com/lonewatt/freedriver-web.git freedriver-web
+          git -C freedriver-web fetch origin main
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          bash scripts/checkout-pinned-commit.sh --fetched freedriver-web.sha freedriver-web https://github.com/lonewatt/freedriver-web.git main
 
       - name: Set up JDK 23
         uses: actions/setup-java@v4
