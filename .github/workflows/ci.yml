@@ -28,7 +28,7 @@ jobs:
       # jsonlink and serial-impl come from the published 2.0.0 packages.
       # freedriver-web.sha is still the MQTT contract commit. That jar is not published.
       - name: Check out freedriver-web at the pin and confirm it is on main
-        run: bash scripts/checkout-pinned-commit.sh freedriver-web.sha freedriver-web https://github.com/lonewatt/freedriver-web.git main
+        run: bash scripts/checkout-pinned-commit.sh freedriver-web.sha freedriver-web https://github.com/kazetsukaimiko/freedriver-web.git main
 
       - name: Set up JDK 23
         uses: actions/setup-java@v4

@@ -20,17 +20,6 @@ if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
     exit 1
 fi
 
-# actions/checkout stores the job token as a local http extraheader on this
-# repository. A new clone does not read that config, so a private pin asks
-# for a username. Hand the header to git through the environment for this
-# clone and its fetch. The pin checkout's own git config stays without it.
-if header=$(git config --local --get 'http.https://github.com/.extraheader' 2>/dev/null) && [[ -n "$header" ]]; then
-    export GIT_CONFIG_COUNT=1
-    export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
-    export GIT_CONFIG_VALUE_0="$header"
-fi
-unset header
-
 rm -rf "$dest"
 git clone --filter=blob:none --no-checkout "$url" "$dest"
 git -C "$dest" fetch origin "$remote_branch"
