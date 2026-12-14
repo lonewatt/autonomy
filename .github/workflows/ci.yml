@@ -48,8 +48,11 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}"
           unset basic
           rm -rf freedriver-web
-          git clone --filter=blob:none --no-checkout https://github.com/lonewatt/freedriver-web.git freedriver-web
+          # A partial clone fetches the rest from a promisor remote that does
+          # not carry this header, and that fetch asks for a username.
+          git clone --no-checkout https://github.com/lonewatt/freedriver-web.git freedriver-web
           git -C freedriver-web fetch origin main
+          git -C freedriver-web config --unset-all http.https://github.com/.extraheader || true
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           bash scripts/checkout-pinned-commit.sh --fetched freedriver-web.sha freedriver-web https://github.com/lonewatt/freedriver-web.git main
 
