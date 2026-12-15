@@ -5,7 +5,6 @@
 # contain house config. Mount the two directories onto the container user's
 # home so the process reads ~/.config/autonomy and ~/.config/jsonlink:
 #
-#   ./scripts/install-freedriver-mqtt-contract.sh
 #   mvn -pl quarkus -am package -DskipTests
 #   docker build -f src/main/docker/Dockerfile.jvm -t autonomy .
 #

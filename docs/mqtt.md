@@ -20,40 +20,15 @@ Per-publish lines are DEBUG. The default level is INFO. Set `quarkus.log.categor
 
 The wire types are freedriver-web's `io.freedriver:freedriver-mqtt-contract` (`Appliance`, `ApplianceStateMessage`, `ApplianceJson`, `ApplianceSchemas`, `ApplianceCommandList`, `PendingCommand`, `ScheduledCommandsMessage`).
 
-## Contract pin
+## Contract version
 
-The pin is one line, `freedriver-web.sha` at the repo root: the full 40-character commit SHA of `kazetsukaimiko/freedriver-web` `main` that `freedriver-mqtt-contract` was built from. Techops reads that file for build provenance:
+`freedriver-mqtt-contract.version` in the root `pom.xml` names a released `io.freedriver:freedriver-mqtt-contract`. freedriver-web publishes it, with its parent pom `io.freedriver:freedriver-web`, from a release tag to GitHub Packages `lonewatt/freedriver-web` (workflow `publish-mqtt-contract.yml`). The pom comment records the tag and commit. 1.12.0 is tag `v1.12.0`, commit `01f93edeb79ed375017609afacc58067b483a763`.
 
-```
-tr -d '[:space:]' < freedriver-web.sha
-```
+To move to a newer contract, publish that release in freedriver-web first, then change the property.
 
-Confirm that commit is contained in `main`:
-
-```
-SHA=$(tr -d '[:space:]' < freedriver-web.sha)
-git clone --filter=blob:none --no-checkout https://github.com/kazetsukaimiko/freedriver-web.git /tmp/freedriver-web-pin
-git -C /tmp/freedriver-web-pin fetch origin main
-git -C /tmp/freedriver-web-pin merge-base --is-ancestor "$SHA" FETCH_HEAD && echo "$SHA is on main"
-```
-
-`./scripts/install-freedriver-mqtt-contract.sh` accepts a 40-character hex commit, checks out that commit, and installs the contract. The installed Maven coordinate is `io.freedriver:freedriver-mqtt-contract:1.0.0-SNAPSHOT`. The build uses that checkout.
+Maven reads it through the `github-freedriver-web` repository in the root `pom.xml`. A local build needs a `server` entry with that id in `~/.m2/settings.xml`, with a token that can read lonewatt packages (`read:packages`), the same as the `github` entry for the freedriver packages. CI fetches it in the "Fetch the freedriver release artifacts from GitHub Packages" step.
 
 JDK 23 is required. freedriver-web sets `maven.compiler.release` to 23, and autonomy compiles with source and target 23.
-
-From the autonomy repo root:
-
-```
-./scripts/install-freedriver-mqtt-contract.sh
-```
-
-That script checks out `https://github.com/kazetsukaimiko/freedriver-web` at the pinned commit and runs:
-
-```
-./mvnw --batch-mode -pl mqtt-contract -am install -DskipTests
-```
-
-Run it before any build that includes `mqtt-impl` or `quarkus` (`mvn -pl quarkus -am` builds `mqtt-impl`).
 
 ## Wire
 
@@ -95,7 +70,7 @@ The published map includes pins that are already in the cache. When the mappings
 
 Subscribe stays off unless `autonomy.mqtt.commands-enabled` is the value `true`. That flag is separate from `autonomy.mqtt.enabled`. Any other value, including the default `false`, logs once on `io.freedriver.autonomy.mqtt` and leaves the process running. This build leaves the flag `false` and leaves `freedriver.appliances.live-commands` unset. Deploy order keeps the command-lists and scheduled topics off the live broker until the freedriver-web#636 grants are on that broker. The hakobune check is a later pass.
 
-When the flag is `true` and MQTT is on, the connector subscribes to the exact topics `freedriver/v1/{instanceId}/commands` (`ApplianceSchemas.commandsTopic`) and `freedriver/v1/{instanceId}/command-lists` (`ApplianceSchemas.commandListsTopic`). Both are QoS 1, retain false, with no wildcard. A command body is the pinned contract's `ApplianceCommandMessage` (`commandId`, `applianceName`, `state`), read with `ApplianceJson.readCommand`. A command list is `ApplianceCommandList`, read with `ApplianceJson.readCommandList`. Retained messages are ignored. A payload larger than `command-max-bytes` (default 4096) is rejected before parse. An unknown appliance, a malformed message, or a list the sink returns as refused or dropped is logged with the topic and a short reason. The sink's `Applied` list id is the next state publish's `appliedCommandId`.
+When the flag is `true` and MQTT is on, the connector subscribes to the exact topics `freedriver/v1/{instanceId}/commands` (`ApplianceSchemas.commandsTopic`) and `freedriver/v1/{instanceId}/command-lists` (`ApplianceSchemas.commandListsTopic`). Both are QoS 1, retain false, with no wildcard. A command body is the contract's `ApplianceCommandMessage` (`commandId`, `applianceName`, `state`), read with `ApplianceJson.readCommand`. A command list is `ApplianceCommandList`, read with `ApplianceJson.readCommandList`. Retained messages are ignored. A payload larger than `command-max-bytes` (default 4096) is rejected before parse. An unknown appliance, a malformed message, or a list the sink returns as refused or dropped is logged with the topic and a short reason. The sink's `Applied` list id is the next state publish's `appliedCommandId`.
 
 The connector publishes `freedriver/v1/{instanceId}/scheduled` (`ApplianceSchemas.scheduledTopic`) at QoS 1 with retain false at the start of every connected session, after every applied list, and after every fired entry. The body is `ScheduledCommandsMessage`. An empty `pending` array is a real publish. The publish is independent of the state-publish interval and of an empty appliance cache. A refused command-lists SUBACK, or a refused scheduled publish while the client is still connected, is logged and retried on its own. The commands subscription and the command apply path stay up.
 

@@ -66,7 +66,24 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertNotIn("freedriver.sha", text)
         self.assertNotIn("Install freedriver SNAPSHOT", text)
         self.assertNotIn("drop-duplicate-freedriver-bom", text)
-        self.assertIn("freedriver-web.sha", text)
+        self.assertNotIn("freedriver-web.sha", text)
+
+    def test_mqtt_contract_comes_from_the_registry_not_a_clone(self) -> None:
+        for name in ("ci.yml", "release.yml"):
+            text = workflow(name)
+            self.assertNotIn("git clone", text, name)
+            self.assertNotIn("checkout-pinned-commit", text, name)
+            self.assertNotIn("working-directory: freedriver-web", text, name)
+            step = self.fetch_step(name)
+            self.assertIn("io.freedriver:freedriver-mqtt-contract:${contract}:jar", step)
+            self.assertIn(
+                "github-freedriver-web::default::https://maven.pkg.github.com/lonewatt/freedriver-web", step
+            )
+        pom = (ROOT / "pom.xml").read_text()
+        version = re.search(r"<freedriver-mqtt-contract.version>(.*)</freedriver-mqtt-contract.version>", pom)
+        self.assertIsNotNone(version)
+        self.assertRegex(version.group(1), r"^\d+\.\d+\.\d+$")
+        self.assertIn("<id>github-freedriver-web</id>", pom)
 
     def test_lint_job_is_read_only(self) -> None:
         text = workflow("commitlint.yml")
@@ -93,7 +110,8 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertEqual(text.count("FREEDRIVER_PACKAGES_TOKEN: ${{"), 1)
         self.assertEqual(text.count("secrets.FREEDRIVER_PACKAGES_TOKEN"), 1)
         step = text.split("- name: Fetch the freedriver release artifacts from GitHub Packages", 1)[1]
-        return step.split("\n      - name:", 1)[0]
+        # The step ends at the first blank line, before the next step's comments.
+        return step.split("\n      - name:", 1)[0].split("\n\n", 1)[0]
 
     def test_packages_token_stays_in_the_fetch_step(self) -> None:
         for name in ("ci.yml", "release.yml"):
