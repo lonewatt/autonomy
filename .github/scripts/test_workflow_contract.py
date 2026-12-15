@@ -122,11 +122,53 @@ class WorkflowContractTest(unittest.TestCase):
             self.assertNotIn("echo \"${FREEDRIVER_PACKAGES_TOKEN}", step)
             self.assertNotIn("set -x", step)
 
-    def test_fetch_downloads_rather_than_reusing_a_saved_copy(self) -> None:
+    def test_fetch_downloads_into_an_empty_repository(self) -> None:
         for name in ("ci.yml", "release.yml"):
             step = self.fetch_step(name)
-            drop = step.index('rm -rf "${HOME}/.m2/repository/io/freedriver"')
+            drop = step.index('rm -rf "${repo}"')
             self.assertLess(drop, step.index("maven-dependency-plugin:3.8.1:get"))
+            self.assertNotIn("${HOME}/.m2/repository", step)
+            self.assertEqual(step.count('-Dmaven.repo.local="${repo}"'), 2)
+            # Only release numbers reach a coordinate.
+            self.assertIn("release='^[0-9]+\\.[0-9]+\\.[0-9]+$'", step)
+            self.assertIn('[[ ! "${version}" =~ ${release} ]]', step)
+            self.assertIn('[[ ! "${contract}" =~ ${release} ]]', step)
+
+    def job(self, name: str, job: str) -> str:
+        text = workflow(name)
+        body = text.split(f"\n  {job}:\n", 1)[1]
+        return re.split(r"\n  [a-z][a-z-]*:\n", body, maxsplit=1)[0]
+
+    def test_token_job_runs_no_branch_code(self) -> None:
+        for name in ("ci.yml", "release.yml"):
+            job = self.job(name, "fetch")
+            self.assertIn("secrets.FREEDRIVER_PACKAGES_TOKEN", job)
+            self.assertIn("sparse-checkout: /pom.xml", job)
+            self.assertIn("sparse-checkout-cone-mode: false", job)
+            self.assertIn("persist-credentials: false", job)
+            self.assertNotIn("needs:", job)
+            self.assertNotIn("cache:", job)
+            for word in ("python3", "bash ", "./", "mvnw", "working-directory: freedriver"):
+                self.assertNotIn(word, job, name)
+            self.assertEqual(
+                [line.strip() for line in job.splitlines() if line.strip().startswith("uses:")],
+                [
+                    "uses: actions/checkout@v4",
+                    "uses: actions/setup-java@v4",
+                    "uses: actions/upload-artifact@v4",
+                ],
+            )
+            self.assertIn("path: ${{ runner.temp }}/freedriver-m2/io/freedriver", job)
+
+    def test_build_jobs_take_the_artifacts_without_the_token(self) -> None:
+        for name, job, needs in (("ci.yml", "verify", "needs: fetch"), ("release.yml", "release", "needs: [state, fetch]")):
+            text = self.job(name, job)
+            self.assertIn(needs, text)
+            self.assertNotIn("FREEDRIVER_PACKAGES_TOKEN", text)
+            download = text.index("uses: actions/download-artifact@v4")
+            drop = text.index('rm -rf "${HOME}/.m2/repository/io/freedriver"')
+            self.assertLess(download, drop)
+            self.assertLess(drop, text.index("mvn --batch-mode"))
 
     def test_release_fetches_the_same_freedriver_artifacts_as_ci(self) -> None:
         self.assertEqual(self.fetch_step("release.yml"), self.fetch_step("ci.yml"))

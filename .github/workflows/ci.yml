@@ -10,8 +10,106 @@ permissions:
   contents: read
 
 jobs:
+  # The packages token lives in this job only. It runs on its own runner and checks
+  # out pom.xml alone; nothing from the branch runs here, so no earlier step can
+  # watch or change the download. The step reads two version properties as text,
+  # accepts only release numbers, and downloads a fixed list of io.freedriver
+  # coordinates into an empty local repository. Only that io/freedriver tree is
+  # handed to the build job, which never receives the token.
+  fetch:
+    name: Fetch freedriver packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out pom.xml only
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: /pom.xml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up JDK 23
+        uses: actions/setup-java@v4
+        with:
+          java-version: "23"
+          distribution: temurin
+
+      # Maven on GitHub Packages is repository-scoped, so this repository's GITHUB_TOKEN
+      # cannot read freedriver's packages. FREEDRIVER_PACKAGES_TOKEN can, and it has a wider
+      # scope than this read, so it is used in this step only. Maven reads it from the
+      # environment through ${env.FREEDRIVER_PACKAGES_TOKEN} in a temporary settings file;
+      # the token itself is never written to disk.
+      - name: Fetch the freedriver release artifacts from GitHub Packages
+        working-directory: ${{ runner.temp }}
+        env:
+          FREEDRIVER_PACKAGES_TOKEN: ${{ secrets.FREEDRIVER_PACKAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FREEDRIVER_PACKAGES_TOKEN}" ]; then
+            echo "FREEDRIVER_PACKAGES_TOKEN is not available to this run (fork pull requests get no secrets)."
+            exit 1
+          fi
+          release='^[0-9]+\.[0-9]+\.[0-9]+$'
+          version="$(sed -n 's:.*<io.freedriver.version>\(.*\)</io.freedriver.version>.*:\1:p' "${GITHUB_WORKSPACE}/pom.xml")"
+          if [[ ! "${version}" =~ ${release} ]]; then
+            echo "io.freedriver.version must be a release number, got '${version}'"; exit 1
+          fi
+          contract="$(sed -n 's:.*<freedriver-mqtt-contract.version>\(.*\)</freedriver-mqtt-contract.version>.*:\1:p' "${GITHUB_WORKSPACE}/pom.xml")"
+          if [[ ! "${contract}" =~ ${release} ]]; then
+            echo "freedriver-mqtt-contract.version must be a release number, got '${contract}'"; exit 1
+          fi
+          # An empty local repository, so every freedriver artifact comes from the registry.
+          repo="${RUNNER_TEMP}/freedriver-m2"
+          rm -rf "${repo}"
+          settings="$(mktemp "${RUNNER_TEMP}/freedriver-settings.XXXXXX")"
+          trap 'rm -f "${settings}"' EXIT
+          cat > "${settings}" <<'XML'
+          <settings>
+            <servers>
+              <server>
+                <id>github</id>
+                <username>kazetsukaimiko</username>
+                <password>${env.FREEDRIVER_PACKAGES_TOKEN}</password>
+              </server>
+              <server>
+                <id>github-freedriver-web</id>
+                <username>kazetsukaimiko</username>
+                <password>${env.FREEDRIVER_PACKAGES_TOKEN}</password>
+              </server>
+            </servers>
+          </settings>
+          XML
+          for coordinate in \
+            freedriver-bom:pom freedriver-3p-bom:pom \
+            jsonlink:jar serial-impl:jar victron:jar victron-jpa:jar \
+            math-jpa:jar inotify-cdi:jar metrics:jar; do
+            mvn --batch-mode --no-transfer-progress --settings "${settings}" \
+              -Dmaven.repo.local="${repo}" \
+              org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
+              -DremoteRepositories=github::default::https://maven.pkg.github.com/lonewatt/freedriver \
+              -Dartifact="io.freedriver:${coordinate%%:*}:${version}:${coordinate##*:}" \
+              -Dtransitive=true
+          done
+          # The MQTT contract and its parent pom, published from a freedriver-web release tag.
+          mvn --batch-mode --no-transfer-progress --settings "${settings}" \
+            -Dmaven.repo.local="${repo}" \
+            org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
+            -DremoteRepositories=github-freedriver-web::default::https://maven.pkg.github.com/lonewatt/freedriver-web \
+            -Dartifact="io.freedriver:freedriver-mqtt-contract:${contract}:jar" \
+            -Dtransitive=true
+
+      - name: Hand the freedriver artifacts to the build job
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedriver-artifacts
+          path: ${{ runner.temp }}/freedriver-m2/io/freedriver
+          if-no-files-found: error
+          retention-days: 1
+
   verify:
     name: Maven verify
+    needs: fetch
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -36,72 +134,21 @@ jobs:
           server-username: GITHUB_ACTOR
           server-password: GITHUB_TOKEN
 
-      # Maven on GitHub Packages is repository-scoped, so this repository's GITHUB_TOKEN
-      # cannot read freedriver's packages. FREEDRIVER_PACKAGES_TOKEN can, and it has a wider
-      # scope than this read, so it is used in this step only. The step runs from
-      # runner.temp, outside the checkout, so no pom, plugin, extension or script from this
-      # branch runs while the token is set. Maven reads it from the environment through
-      # ${env.FREEDRIVER_PACKAGES_TOKEN} in a temporary settings file; the token itself is
-      # never written to disk. Later steps resolve these artifacts from the local
-      # repository with no token, and a freedriver artifact missing from this list fails
-      # there instead of being fetched.
-      - name: Fetch the freedriver release artifacts from GitHub Packages
-        working-directory: ${{ runner.temp }}
-        env:
-          FREEDRIVER_PACKAGES_TOKEN: ${{ secrets.FREEDRIVER_PACKAGES_TOKEN }}
+      # The fetch job downloaded these on its own runner. This job has no packages token:
+      # setup-java's saved copy is dropped, and a freedriver artifact missing from the
+      # fetch list fails the build instead of being fetched here.
+      - name: Download the freedriver artifacts from the fetch job
+        uses: actions/download-artifact@v4
+        with:
+          name: freedriver-artifacts
+          path: ${{ runner.temp }}/freedriver-artifacts
+
+      - name: Put the freedriver artifacts in the local Maven repository
         run: |
           set -euo pipefail
-          if [ -z "${FREEDRIVER_PACKAGES_TOKEN}" ]; then
-            echo "FREEDRIVER_PACKAGES_TOKEN is not available to this run (fork pull requests get no secrets)."
-            exit 1
-          fi
-          version="$(sed -n 's:.*<io.freedriver.version>\(.*\)</io.freedriver.version>.*:\1:p' "${GITHUB_WORKSPACE}/pom.xml")"
-          case "${version}" in
-            ''|*SNAPSHOT*) echo "io.freedriver.version must be a release, got '${version}'"; exit 1 ;;
-          esac
-          contract="$(sed -n 's:.*<freedriver-mqtt-contract.version>\(.*\)</freedriver-mqtt-contract.version>.*:\1:p' "${GITHUB_WORKSPACE}/pom.xml")"
-          case "${contract}" in
-            ''|*SNAPSHOT*) echo "freedriver-mqtt-contract.version must be a release, got '${contract}'"; exit 1 ;;
-          esac
-          # setup-java restores a saved repository. Drop its freedriver artifacts so this
-          # step has to download them from the registry named below.
           rm -rf "${HOME}/.m2/repository/io/freedriver"
-          settings="$(mktemp "${RUNNER_TEMP}/freedriver-settings.XXXXXX")"
-          trap 'rm -f "${settings}"' EXIT
-          cat > "${settings}" <<'XML'
-          <settings>
-            <servers>
-              <server>
-                <id>github</id>
-                <username>kazetsukaimiko</username>
-                <password>${env.FREEDRIVER_PACKAGES_TOKEN}</password>
-              </server>
-              <server>
-                <id>github-freedriver-web</id>
-                <username>kazetsukaimiko</username>
-                <password>${env.FREEDRIVER_PACKAGES_TOKEN}</password>
-              </server>
-            </servers>
-          </settings>
-          XML
-          for coordinate in \
-            freedriver-bom:pom freedriver-3p-bom:pom \
-            jsonlink:jar serial-impl:jar victron:jar victron-jpa:jar \
-            math-jpa:jar inotify-cdi:jar metrics:jar; do
-            mvn --batch-mode --no-transfer-progress --settings "${settings}" \
-              -Dmaven.repo.local="${HOME}/.m2/repository" \
-              org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
-              -DremoteRepositories=github::default::https://maven.pkg.github.com/lonewatt/freedriver \
-              -Dartifact="io.freedriver:${coordinate%%:*}:${version}:${coordinate##*:}" \
-              -Dtransitive=true
-          done
-          # The MQTT contract and its parent pom, published from a freedriver-web release tag.
-          mvn --batch-mode --no-transfer-progress --settings "${settings}" \
-            -Dmaven.repo.local="${HOME}/.m2/repository" \
-            org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get \
-            -DremoteRepositories=github-freedriver-web::default::https://maven.pkg.github.com/lonewatt/freedriver-web \
-            -Dartifact="io.freedriver:freedriver-mqtt-contract:${contract}:jar" \
-            -Dtransitive=true
+          mkdir -p "${HOME}/.m2/repository/io"
+          cp -a "${RUNNER_TEMP}/freedriver-artifacts" "${HOME}/.m2/repository/io/freedriver"
 
       # Resolves the quarkus runtime classpath and hashes jssc. Does not compile quarkus.
       - name: Check the quarkus runtime jars for jssc 2.10.4
