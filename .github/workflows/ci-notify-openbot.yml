@@ -10,6 +10,7 @@ on:
       - commitlint
       - Commitlint
       - release
+      - release-please
       - Release
       - Deploy
       - Grok review
