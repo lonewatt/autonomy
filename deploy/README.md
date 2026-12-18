@@ -82,12 +82,11 @@ curl -fsS http://127.0.0.1:8080/api/changelog
 
 This is a local build. A version-tag deploy uses the release archive above.
 
-1. Install the pinned MQTT contract, then build (from the autonomy repo root):
+1. Build (from the autonomy repo root):
    ```
-   ./scripts/install-freedriver-mqtt-contract.sh
    mvn install -pl quarkus -am
    ```
-   The script checks out freedriver-web at the commit in `freedriver-web.sha` and installs `freedriver-mqtt-contract`. JDK 23 is required. MQTT itself stays off unless configured; see [docs/mqtt.md](../docs/mqtt.md).
+   Maven downloads `freedriver-mqtt-contract` from GitHub Packages; see [docs/mqtt.md](../docs/mqtt.md#contract-version) for the read token it needs. JDK 23 is required. MQTT itself stays off unless configured; see [docs/mqtt.md](../docs/mqtt.md).
    - This produces `quarkus/target/quarkus-app/...` and `quarkus-run.jar`.
    - The antrun plugin (bound to the `install` phase) copies:
      * App files → `~/.local/autonomy/` (full layout and the top-level runner jar).

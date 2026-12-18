@@ -28,8 +28,9 @@
     <maven.compiler.source>23</maven.compiler.source>
     <maven.compiler.target>23</maven.compiler.target>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <!-- Installed from source. The commit id lives only in freedriver-web.sha. -->
-    <freedriver-mqtt-contract.version>1.0.0-SNAPSHOT</freedriver-mqtt-contract.version>
+    <!-- Published from freedriver-web tag v1.12.0 (commit 01f93edeb79ed375017609afacc58067b483a763)
+         to GitHub Packages lonewatt/freedriver-web. -->
+    <freedriver-mqtt-contract.version>1.12.0</freedriver-mqtt-contract.version>
   </properties>
 
   <repositories>
@@ -43,6 +44,17 @@
       <id>github</id>
       <name>GitHub Packages kazetsukaimiko/freedriver</name>
       <url>https://maven.pkg.github.com/lonewatt/freedriver</url>
+    </repository>
+    <repository>
+      <releases>
+        <enabled>true</enabled>
+      </releases>
+      <snapshots>
+        <enabled>false</enabled>
+      </snapshots>
+      <id>github-freedriver-web</id>
+      <name>GitHub Packages lonewatt/freedriver-web</name>
+      <url>https://maven.pkg.github.com/lonewatt/freedriver-web</url>
     </repository>
     <repository>
       <releases>
