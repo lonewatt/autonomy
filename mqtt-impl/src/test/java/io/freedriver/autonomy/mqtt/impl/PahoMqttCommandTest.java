@@ -388,6 +388,62 @@ class PahoMqttCommandTest {
     }
 
     @Test
+    void aDroppedPendingRowClearsOnTheNextStateUpdateWithoutSendingACommand() throws Exception {
+        commandsOn = true;
+        watchScheduled = true;
+        publishEvery = Duration.ofMillis(200);
+        AtomicInteger boardWrites = new AtomicInteger();
+        sink = (name, on) -> {
+            boardWrites.incrementAndGet();
+            toggles.add(new Toggle(name, on));
+            return true;
+        };
+        listSink = (list, receivedAt) -> {
+            appliedLists.incrementAndGet();
+            return new CommandListResult.Dropped("unused");
+        };
+        String keptId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+        String droppedId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        Instant keptDue = Instant.parse("2030-06-02T00:00:00Z");
+        Instant droppedDue = Instant.parse("2030-06-01T00:00:00Z");
+        pendingRows.add(new PendingCommand(droppedId, "fridge", true, droppedDue));
+        pendingRows.add(new PendingCommand(keptId, "lamp", false, keptDue));
+        scheduledPending = () -> List.copyOf(pendingRows);
+
+        openBroker();
+        subscriber.subscribe(COMMAND_TOPIC, ApplianceSchemas.QOS);
+        subscriber.subscribe(LIST_TOPIC, ApplianceSchemas.QOS);
+        startConnector(new MutableSource(Map.of("fridge", false, "lamp", true), 2));
+
+        await(() -> scheduledMessages().stream().anyMatch(message -> pendingIds(message).equals(List.of(droppedId, keptId))
+                && dueOf(message, keptId).equals(keptDue)
+                && dueOf(message, droppedId).equals(droppedDue)));
+
+        int watermark = scheduledMessages().size();
+        pendingRows.removeIf(row -> droppedId.equals(row.id()));
+        long removedAt = System.nanoTime();
+        await(() -> scheduledMessages().stream().skip(watermark).anyMatch(message ->
+                pendingIds(message).equals(List.of(keptId)) && dueOf(message, keptId).equals(keptDue)));
+        assertTrue(Duration.ofNanos(System.nanoTime() - removedAt).compareTo(publishEvery.plusSeconds(2)) < 0);
+
+        int afterDrop = scheduledMessages().size();
+        pendingRows.clear();
+        long clearedAt = System.nanoTime();
+        await(() -> scheduledMessages().stream().skip(afterDrop).anyMatch(message -> message.pending().isEmpty()));
+        assertTrue(Duration.ofNanos(System.nanoTime() - clearedAt).compareTo(publishEvery.plusSeconds(2)) < 0);
+
+        assertEquals(0, boardWrites.get());
+        assertEquals(0, appliedLists.get());
+        assertTrue(toggles.isEmpty());
+        assertTrue(messages.stream().noneMatch(captured ->
+                COMMAND_TOPIC.equals(captured.topic()) || LIST_TOPIC.equals(captured.topic())));
+        awaitLog(line -> line.contains("scheduled published topic=" + SCHEDULED_TOPIC)
+                && line.contains("pending=0")
+                && line.contains("qos=1")
+                && line.contains("retain=false"));
+    }
+
+    @Test
     void malformedRetainedNonCanonicalAndListIdMatchingAnEntryAreNotApplied() throws Exception {
         commandsOn = true;
         watchScheduled = true;
@@ -616,6 +672,18 @@ class PahoMqttCommandTest {
 
     private void awaitState(java.util.function.Predicate<ApplianceStateMessage> match) {
         await(() -> stateMessages().stream().anyMatch(match));
+    }
+
+    private static List<String> pendingIds(ScheduledCommandsMessage message) {
+        return message.pending().stream().map(PendingCommand::id).toList();
+    }
+
+    private static Instant dueOf(ScheduledCommandsMessage message, String id) {
+        return message.pending().stream()
+                .filter(row -> id.equals(row.id()))
+                .map(PendingCommand::dueAt)
+                .findFirst()
+                .orElseThrow();
     }
 
     private List<ScheduledCommandsMessage> scheduledMessages() {
